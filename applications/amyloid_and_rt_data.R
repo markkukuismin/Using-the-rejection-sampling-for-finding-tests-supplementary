@@ -150,6 +150,9 @@ round(AD_vs_NCI$p_value*3, 3)
 round(AD_vs_MCI$p_value*3, 3)
 round(NCI_vs_MCI$p_value*3, 3)
 
+# Welch test and Tukey,
+
+oneway.test(Abeta ~ Group, data = Amyloid) # Welch test
 TukeyHSD(aov(Abeta ~ Group, data = Amyloid))
 
 # M = 10^4
@@ -273,6 +276,17 @@ abline(v = rho,
 round(poibin::qpoibin(c(0.025, 0.975), 
                       pp = rep(rho, n))/n, 3)
 
+# Anderson–Darling test
+
+goftest::ad.test(rt_x,
+                 null = "pshifted_lnorm", 
+                 meanlog = theta[1], 
+                 sdlog = theta[2],
+                 shift = theta[3],
+                 estimated = TRUE)
+
+##
+
 df = data.frame(x = x, y = dshifted_lnorm(x, 
                                           meanlog = theta[1], 
                                           sdlog = theta[2],
@@ -339,6 +353,16 @@ abline(v = rho_norm,
 
 round(poibin::qpoibin(c(0.025, 0.975), 
                       pp = rep(rho_norm, n))/n, 3)
+
+# Anderson-Darling,
+
+goftest::ad.test(rt_x,
+                 null = "pnorm", 
+                 mean = theta[1], 
+                 sd = theta[2],
+                 estimated = TRUE)
+
+##
 
 x = seq(0, 2.5, length.out = 1000)
 
