@@ -37,13 +37,18 @@ ar_dist = function(x, h = "silverman"){
 
 set.seed(1)
 
-n = 50 # 30, 40, 50
-
+N = c(30, 40, 50)
 # Power when alternative is multivariate t, logis and normal 
 
-alt_dist = "norm" # mvt, norm, normmix, mvlogis, mvburr, mvunif
+alt_dist = "mvunif" # mvt, norm, normmix_05, normmix_01, mvlogis, mvst, mvburr, mvunif
 
 p = 50
+
+prob05 = 0.5
+prob01 = 0.1
+
+# Positive shape parameters
+alpha = rep(5, p) 
 
 df = 2
 
@@ -61,159 +66,186 @@ NEW_pvalue = matrix(0, M, 2)
 I = diag(1, p)
 mu = rep(0, p)
 
-rhos = rhos_null = matrix(0, n, M)
-
-for(j in 1:M){
+for(n in N){
   
-  if(alt_dist == "normmix"){
+  rhos = rhos_null = matrix(0, n, M)
+  
+  for(j in 1:M){
     
-    x1 = mvtnorm::rmvnorm(n, 
-                          mean = rep(0, p),
-                          sigma = I)
+    if(alt_dist == "normmix_05"){
+      
+      x1 = mvtnorm::rmvnorm(n, 
+                            mean = rep(0, p),
+                            sigma = I)
+      
+      x2 = mvtnorm::rmvnorm(n,
+                            mean = rep(3, p),
+                            sigma = I)
+      
+      ind = rbinom(n, 1, prob = prob05)
+      x = ind*x1 + (1 - ind)*x2
+      
+    }
     
-    x2 = mvtnorm::rmvnorm(n,
-                          mean = rep(3, p),
-                          sigma = I)
+    if(alt_dist == "normmix_01"){
+      
+      x1 = mvtnorm::rmvnorm(n, 
+                            mean = rep(0, p),
+                            sigma = I)
+      
+      x2 = mvtnorm::rmvnorm(n,
+                            mean = rep(3, p),
+                            sigma = I)
+      
+      ind = rbinom(n, 1, prob = prob01)
+      x = ind*x1 + (1 - ind)*x2
+      
+    }
     
-    ind = rbinom(n, 1, prob = prob)
-    x = ind*x1 + (1 - ind)*x2
+    if(alt_dist == "mvlogis"){
+      
+      x = NonNorMvtDist::rmvlogis(n,
+                                  parm1 = rep(0, p),
+                                  parm2 = rep(1, p))
+      
+    }
+    
+    if(alt_dist == "norm"){ # H_0 true case
+      
+      x = MASS::mvrnorm(n, mu = mu, Sigma = I)
+      
+    }
+    
+    if(alt_dist == "mvt"){
+      
+      x = mvtnorm::rmvt(n = n, delta = mu, sigma = I, df = df)
+      
+    }
+    
+    if(alt_dist == "mvburr"){
+      
+      x = NonNorMvtDist::rmvburr(n = n, 
+                                 parm1 = 1,
+                                 parm2 = rep(1, p),
+                                 parm3 = rep(1, p))
+      
+    }
+    
+    if(alt_dist == "mvunif"){
+      
+      x = NonNorMvtDist::rmvunif(n, parm = 1, dim = p)
+      
+    }
+    
+    if(alt_dist == "mvst"){
+      
+      x = sn::rmst(n = n, xi = rep(0, p), Omega = diag(1, p), alpha = alpha, nu = 5)
+      
+      
+    }
+    
+    rho_res = ar_dist(x)
+    
+    ar_stat[j] = rho_res$rho
+    
+    rhos[, j] = rho_res$rhos
+    
+    energy_stat[j] = energy::mvnorm.test(x,
+                                         R = 2)$statistic
+    
+    if(p < n) Tn_stat[j] = as.numeric(mvnormalTest::mvnTest(x, B = 10)$mv.test["p-value"])
+    
+    temp = getp(x, L=L, BB=BB)
+    
+    NEW_pvalue[j,] = temp$Yp
+    
+    cat("\r", j)
     
   }
   
-  if(alt_dist == "mvlogis"){
-    
-    x = NonNorMvtDist::rmvlogis(n,
-                                parm1 = rep(0, p),
-                                parm2 = rep(1, p))
-    
-  }
+  # Under null
   
-  if(alt_dist == "norm"){ # H_0 true case
-    
-    x = MASS::mvrnorm(n, mu = mu, Sigma = I)
-    
-  }
+  ar_stat_null = Tn_stat_null = 
+    energy_stat_null = rep(0, M)
   
-  if(alt_dist == "mvt"){
+  for(j in 1:M){
     
-    x = mvtnorm::rmvt(n = n, delta = mu, sigma = I, df = df)
+    x = MASS::mvrnorm(n, 
+                      mu = mu,
+                      Sigma = I)
     
-  }
-  
-  if(alt_dist == "mvburr"){
+    energy_stat_null[j] = energy::mvnorm.test(x,
+                                              R = 2)$statistic
     
-    x = NonNorMvtDist::rmvburr(n = n, 
-                               parm1 = 1,
-                               par2 = rep(1, p),
-                               parm3 = rep(1, p))
+    rho_res = ar_dist(x)
+    
+    ar_stat_null[j] = rho_res$rho
+    
+    rhos_null[, j] = rho_res$rhos
+    
+    #if(p < n) Tn_stat_null[j] = as.numeric(mvnormalTest::mvnTest(x, B = 2)$mv.test["Tn"])
+    
+    cat("\r", j)
     
   }
   
-  if(alt_dist == "mvunif"){
-    
-    x = NonNorMvtDist::rmvunif(n, parm = 1, dim = p)
-    
-  }
+  qer = quantile(energy_stat_null, 0.95, na.rm = TRUE)
+  beta_energy = mean(energy_stat > qer, na.rm = TRUE)
   
-  rho_res = ar_dist(x)
+  #qTn = quantile(Tn_stat_null, 0.05)
+  beta_Tn = mean(Tn_stat < 0.05)
   
-  ar_stat[j] = rho_res$rho
+  qar = quantile(ar_stat_null, 0.05)
+  beta_ar = mean(ar_stat < qar)
   
-  rhos[, j] = rho_res$rhos
+  beta_NEW = mean(NEW_pvalue[, 1] < 0.05)
   
-  energy_stat[j] = energy::mvnorm.test(x,
-                                       R = 2)$statistic
+  b = c(round(beta_ar, 2),
+        round(beta_NEW, 2),
+        round(beta_energy, 2),
+        round(beta_Tn, 2))
   
-  if(p < n) Tn_stat[j] = as.numeric(mvnormalTest::mvnTest(x, B = 10)$mv.test["p-value"])
+  names(b) = c("AR", "NEW", "E", "Tn")
+  b
+  paste0(b, collapse = " & ")
   
-  temp = getp(x, L=L, BB=BB)
+  hist(ar_stat_null, 
+       probability = T,
+       xlim = c(min(c(ar_stat, ar_stat_null)),
+                max(c(ar_stat, ar_stat_null))),
+       xlab = expression(rho),
+       main = "Simulated test statistic values under alternative and null")
   
-  NEW_pvalue[j,] = temp$Yp
+  hist(ar_stat, 
+       probability = T,
+       col = "lightblue",
+       add = T)
   
-  cat("\r", j)
+  legend("topleft",
+         col = c("gray", "lightblue"),
+         pch = 15,
+         cex = 1.5,
+         legend = c("Null", "Alt"))
   
+  D1 = data.frame(method = names(b),
+                  pwr = b,
+                  dist = alt_dist,
+                  n = n,
+                  p = p)
+  
+  D2 = data.frame(rhos = c(rhos),
+                  rhos_null = c(rhos_null),
+                  n = n,
+                  p = p,
+                  sim = rep(1:M, each = n))
+  
+  
+  fpath = "simulations/test_any_distribution/results/mvdemo_hd.txt"
+  
+  write.table(D1, 
+              file = fpath,
+              append = TRUE,
+              row.names = FALSE)
+  
+  cat("\r", n)
 }
-
-# Under null
-
-ar_stat_null = Tn_stat_null = 
-  energy_stat_null = rep(0, M)
-
-for(j in 1:M){
-  
-  x = MASS::mvrnorm(n, 
-                    mu = mu,
-                    Sigma = I)
-  
-  energy_stat_null[j] = energy::mvnorm.test(x,
-                                            R = 2)$statistic
-  
-  rho_res = ar_dist(x)
-  
-  ar_stat_null[j] = rho_res$rho
-  
-  rhos_null[, j] = rho_res$rhos
-  
-  #if(p < n) Tn_stat_null[j] = as.numeric(mvnormalTest::mvnTest(x, B = 2)$mv.test["Tn"])
-  
-  cat("\r", j)
-  
-}
-
-qer = quantile(energy_stat_null, 0.95, na.rm = TRUE)
-beta_energy = mean(energy_stat > qer, na.rm = TRUE)
-
-#qTn = quantile(Tn_stat_null, 0.05)
-beta_Tn = mean(Tn_stat < 0.05)
-
-qar = quantile(ar_stat_null, 0.05)
-beta_ar = mean(ar_stat < qar)
-
-beta_NEW = mean(NEW_pvalue[, 1] < 0.05)
-
-b = c(round(beta_ar, 2),
-      round(beta_NEW, 2),
-      round(beta_energy, 2),
-      round(beta_Tn, 2))
-
-names(b) = c("AR", "NEW", "E", "Tn")
-b
-paste0(b, collapse = " & ")
-
-hist(ar_stat_null, 
-     probability = T,
-     xlim = c(min(c(ar_stat, ar_stat_null)),
-              max(c(ar_stat, ar_stat_null))),
-     xlab = expression(rho),
-     main = "Simulated test statistic values under alternative and null")
-
-hist(ar_stat, 
-     probability = T,
-     col = "lightblue",
-     add = T)
-
-legend("topleft",
-       col = c("gray", "lightblue"),
-       pch = 15,
-       cex = 1.5,
-       legend = c("Null", "Alt"))
-
-D1 = data.frame(method = names(b),
-                pwr = b,
-                dist = alt_dist,
-                n = n,
-                p = p)
-
-D2 = data.frame(rhos = c(rhos),
-                rhos_null = c(rhos_null),
-                n = n,
-                p = p,
-                sim = rep(1:M, each = n))
-
-
-fpath = "simulations/test_any_distribution/results/mvdemo_hd.txt"
-
-write.table(D1, 
-            file = fpath,
-            append = TRUE,
-            row.names = FALSE)
