@@ -1,7 +1,6 @@
 # Test that do samples come from multivariate
 # normal dist.
 
-library(energy)
 library(mvnormalTest)
 library(mvtnorm)
 library(mnormt)
@@ -11,6 +10,10 @@ library(expm)
 library(MASS)
 #library(normwhn.test)
 library(MVN)
+
+# Parallel computing
+library(future)
+library(future.apply)
 
 source("functions/chen_xia_2021/funcs.r")
 source("functions/chen_xia_2021/funcs2.r")
@@ -42,7 +45,7 @@ N = c(30, 40, 50)
 
 alt_dist = "mvunif" # mvt, norm, normmix_05, normmix_01, mvlogis, mvst, mvburr, mvunif
 
-p = 50
+p = 100 # 50, 100
 
 prob05 = 0.5
 prob01 = 0.1
@@ -59,18 +62,23 @@ L = 1  #estimate p-values L times
 
 M = 1000
 
-ar_stat = energy_stat = Tn_stat = rep(0, M)
+ar_stat = hw_stat = rep(0, M)
 
 NEW_pvalue = matrix(0, M, 2)
 
 I = diag(1, p)
 mu = rep(0, p)
 
+# Initialize parallel workers
+plan(multisession, workers = 3)
+
 for(n in N){
   
   rhos = rhos_null = matrix(0, n, M)
   
-  for(j in 1:M){
+  # Under alternative (parallel)
+  
+  res = future_lapply(1:M, function(j){
     
     if(alt_dist == "normmix_05"){
       
@@ -118,7 +126,10 @@ for(n in N){
     
     if(alt_dist == "mvt"){
       
-      x = mvtnorm::rmvt(n = n, delta = mu, sigma = I, df = df)
+      x = mvtnorm::rmvt(n = n, 
+                        delta = mu, 
+                        sigma = I, 
+                        df = df)
       
     }
     
@@ -139,61 +150,90 @@ for(n in N){
     
     if(alt_dist == "mvst"){
       
-      x = sn::rmst(n = n, xi = rep(0, p), Omega = diag(1, p), alpha = alpha, nu = 5)
-      
+      x = sn::rmst(n = n, 
+                   xi = rep(0, p), 
+                   Omega = diag(1, p), 
+                   alpha = alpha, 
+                   nu = 5)
       
     }
     
     rho_res = ar_dist(x)
     
-    ar_stat[j] = rho_res$rho
-    
-    rhos[, j] = rho_res$rhos
-    
-    energy_stat[j] = energy::mvnorm.test(x,
-                                         R = 2)$statistic
-    
-    if(p < n) Tn_stat[j] = as.numeric(mvnormalTest::mvnTest(x, B = 10)$mv.test["p-value"])
+    hw = MVN::hw(x, use_population = FALSE)$Statistic
     
     temp = getp(x, L=L, BB=BB)
     
-    NEW_pvalue[j,] = temp$Yp
-    
     cat("\r", j)
     
-  }
+    return(list(
+      ar_stat = rho_res$rho,
+      rhos = rho_res$rhos,
+      hw_stat = hw,
+      NEW_pvalue = temp$Yp
+    ))
+    
+  }, future.seed = TRUE)
+  
+  # Collect results under alternative
+  
+  ar_stat = vapply(res, 
+                   function(x) x$ar_stat, 
+                   numeric(1))
+  
+  rhos = do.call(cbind, 
+                 lapply(res, function(x) x$rhos))
+  
+  hw_stat = vapply(res, 
+                   function(x) x$hw_stat, 
+                   numeric(1))
+  
+  NEW_pvalue = do.call(rbind, 
+                       lapply(res, function(x) {
+                         as.numeric(x$NEW_pvalue)
+                       }))
   
   # Under null
   
-  ar_stat_null = Tn_stat_null = 
-    energy_stat_null = rep(0, M)
+  ar_stat_null = hw_stat_null = rep(0, M)
   
-  for(j in 1:M){
+  res_null = future_lapply(1:M, function(j){
     
     x = MASS::mvrnorm(n, 
                       mu = mu,
                       Sigma = I)
     
-    energy_stat_null[j] = energy::mvnorm.test(x,
-                                              R = 2)$statistic
+    hw = MVN::hw(x, use_population = FALSE)$Statistic
     
     rho_res = ar_dist(x)
     
-    ar_stat_null[j] = rho_res$rho
-    
-    rhos_null[, j] = rho_res$rhos
-    
-    #if(p < n) Tn_stat_null[j] = as.numeric(mvnormalTest::mvnTest(x, B = 2)$mv.test["Tn"])
-    
     cat("\r", j)
     
-  }
+    return(list(
+      hw_stat_null = hw,
+      ar_stat_null = rho_res$rho,
+      rhos_null = rho_res$rhos
+    ))
+    
+  }, future.seed = TRUE)
   
-  qer = quantile(energy_stat_null, 0.95, na.rm = TRUE)
-  beta_energy = mean(energy_stat > qer, na.rm = TRUE)
+  # Collect results under null
   
-  #qTn = quantile(Tn_stat_null, 0.05)
-  beta_Tn = mean(Tn_stat < 0.05)
+  hw_stat_null = vapply(res_null, 
+                        function(x) x$hw_stat_null, 
+                        numeric(1))
+  
+  ar_stat_null = vapply(res_null, 
+                        function(x) x$ar_stat_null, 
+                        numeric(1))
+  
+  rhos_null = do.call(cbind, 
+                      lapply(res_null, function(x) x$rhos_null))
+  
+  # Compute empirical power
+  
+  qer = quantile(hw_stat_null, 0.95, na.rm = TRUE)
+  beta_hw = mean(hw_stat > qer, na.rm = TRUE)
   
   qar = quantile(ar_stat_null, 0.05)
   beta_ar = mean(ar_stat < qar)
@@ -202,30 +242,29 @@ for(n in N){
   
   b = c(round(beta_ar, 2),
         round(beta_NEW, 2),
-        round(beta_energy, 2),
-        round(beta_Tn, 2))
+        round(beta_hw, 2)
+  )
   
-  names(b) = c("AR", "NEW", "E", "Tn")
-  b
-  paste0(b, collapse = " & ")
+  names(b) = c("AR", "NEW", "HW")
+  # b
+  # paste0(b, collapse = " & ")
+  # 
+  # hist(ar_stat_null, 
+  #      probability = T,
+  #      xlim = c(min(c(ar_stat, ar_stat_null)),
+  #               max(c(ar_stat, ar_stat_null))),
+  #      xlab = expression(rho),
+  #      main = "Simulated test statistic values under alternative and null")
   
-  hist(ar_stat_null, 
-       probability = T,
-       xlim = c(min(c(ar_stat, ar_stat_null)),
-                max(c(ar_stat, ar_stat_null))),
-       xlab = expression(rho),
-       main = "Simulated test statistic values under alternative and null")
-  
-  hist(ar_stat, 
-       probability = T,
-       col = "lightblue",
-       add = T)
-  
-  legend("topleft",
-         col = c("gray", "lightblue"),
-         pch = 15,
-         cex = 1.5,
-         legend = c("Null", "Alt"))
+  # hist(ar_stat, 
+  #      probability = T,
+  #      col = "lightblue",
+  #      add = T)
+  # 
+  # legend("topleft",
+  #        col = c("gray", "lightblue"),
+  #        lwd = 15,
+  #        legend = c("Null", "Alt"))
   
   D1 = data.frame(method = names(b),
                   pwr = b,
@@ -249,3 +288,6 @@ for(n in N){
   
   cat("\r", n)
 }
+
+# Close parallel workers
+plan(sequential)
