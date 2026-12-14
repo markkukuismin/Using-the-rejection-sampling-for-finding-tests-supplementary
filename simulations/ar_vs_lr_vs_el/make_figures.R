@@ -30,6 +30,10 @@ for(i in d){
                     "EL",
                     D$Method)
   
+  D$Method = ifelse(D$Method == "Hotelling", 
+                    "HT2",
+                    D$Method)
+  
   D$Method = as.factor(D$Method)
   
   assign(paste0("Data", k), D)
