@@ -99,9 +99,9 @@ set.seed(1)
 N = c(30, 40, 50)
 # Power when alternative is multivariate t, logis and normal 
 
-alt_dist = "mvunif" # mvt, norm, normmix_05, normmix_01, mvlogis, mvst, mvburr, mvunif
+alt_dist = "normmix_05" # mvt, norm, normmix_05, normmix_01, mvlogis, mvst, mvburr, mvunif
 
-p = 50 # 50, 100
+p = 100 # 50, 100
 
 prob05 = 0.5
 prob01 = 0.1
