@@ -20,6 +20,26 @@ source("functions/chen_xia_2021/funcs2.r")
 
 ar_dist = function(x, h = "silverman"){
   
+  f0 = mvtnorm::dmvnorm(x)
+  
+  n = nrow(x)
+  
+  fhat = Rfast2::kernel(x, h = h)
+  
+  rhos = f0/fhat
+  
+  rhos[is.na(rhos)] = 0
+  
+  rhos[rhos > 1] = 1
+  
+  rho = mean(rhos)
+  
+  return(list(rho = rho, rhos = rhos))
+  
+}
+
+ar_dist_lw = function(x, h = "silverman"){
+  
   mu = colMeans(x)
   
   s = nlshrink::linshrink_cov(x)
@@ -42,12 +62,44 @@ ar_dist = function(x, h = "silverman"){
   
 }
 
+ar_stat_univariate = function(x){
+  
+  n = length(x)
+  
+  z = as.numeric(scale(x))
+  
+  h = 1.06*n^(-1/5)
+  
+  f0 = dnorm(z)
+  
+  D = outer(z, z, "-")
+  
+  fhat = rowMeans(dnorm(D/h))/h
+  
+  rhos = pmin(1, f0/fhat)
+  
+  mean(rhos)
+  
+}
+
+ar_stat_pc = function(x){
+  
+  x = scale(x, center = TRUE, scale = FALSE)
+  
+  pc1 = svd(x, nu = 1, nv = 0)$u[,1]
+  
+  rho = ar_stat_univariate(pc1)
+  
+  rho
+  
+}
+
 set.seed(1)
 
 N = c(30, 40, 50)
 # Power when alternative is multivariate t, logis and normal 
 
-alt_dist = "normmix_05" # mvt, norm, normmix_05, normmix_01, mvlogis, mvst, mvburr, mvunif
+alt_dist = "mvunif" # mvt, norm, normmix_05, normmix_01, mvlogis, mvst, mvburr, mvunif
 
 p = 50 # 50, 100
 
@@ -66,9 +118,9 @@ L = 1  #estimate p-values L times
 
 M = 1000
 
-ar_stat = hw_stat = rep(0, M)
+#ar_stat = hw_stat = rep(0, M)
 
-NEW_pvalue = matrix(0, M, 2)
+#NEW_pvalue = matrix(0, M, 2)
 
 I = diag(1, p)
 mu = rep(0, p)
@@ -164,6 +216,10 @@ for(n in N){
     
     rho_res = ar_dist(x)
     
+    rho_res_lw = ar_dist_lw(x)
+    
+    rho_pc_res = ar_stat_pc(x)
+    
     hw = MVN::hw(x, use_population = FALSE)$Statistic
     
     temp = getp(x, L=L, BB=BB)
@@ -172,7 +228,8 @@ for(n in N){
     
     return(list(
       ar_stat = rho_res$rho,
-      rhos = rho_res$rhos,
+      ar_stat_lw = rho_res_lw$rho,
+      ar_pc_stat = rho_pc_res,
       hw_stat = hw,
       NEW_pvalue = temp$Yp
     ))
@@ -184,6 +241,14 @@ for(n in N){
   ar_stat = vapply(res, 
                    function(x) x$ar_stat, 
                    numeric(1))
+  
+  ar_stat_lw = vapply(res, 
+                      function(x) x$ar_stat_lw, 
+                      numeric(1))
+  
+  ar_pc_stat = vapply(res, 
+                      function(x) x$ar_pc_stat, 
+                      numeric(1))
   
   rhos = do.call(cbind, 
                  lapply(res, function(x) x$rhos))
@@ -199,7 +264,8 @@ for(n in N){
   
   # Under null
   
-  ar_stat_null = hw_stat_null = rep(0, M)
+  ar_stat_null = ar_stat_lw_null = 
+    ar_pc_stat_null = hw_stat_null = rep(0, M)
   
   res_null = future_lapply(1:M, function(j){
     
@@ -211,11 +277,17 @@ for(n in N){
     
     rho_res = ar_dist(x)
     
+    rho_lw_res = ar_dist_lw(x)
+    
+    rho_pc_res = ar_stat_pc(x)
+    
     cat("\r", j)
     
     return(list(
       hw_stat_null = hw,
       ar_stat_null = rho_res$rho,
+      ar_stat_lw_null = rho_lw_res$rho,
+      ar_stat_pc_null = rho_pc_res,
       rhos_null = rho_res$rhos
     ))
     
@@ -231,6 +303,14 @@ for(n in N){
                         function(x) x$ar_stat_null, 
                         numeric(1))
   
+  ar_stat_lw_null = vapply(res_null, 
+                           function(x) x$ar_stat_lw_null, 
+                           numeric(1))
+  
+  ar_stat_pc_null = vapply(res_null, 
+                           function(x) x$ar_stat_pc_null, 
+                           numeric(1))
+  
   rhos_null = do.call(cbind, 
                       lapply(res_null, function(x) x$rhos_null))
   
@@ -242,14 +322,22 @@ for(n in N){
   qar = quantile(ar_stat_null, 0.05)
   beta_ar = mean(ar_stat < qar)
   
+  qar_lw = quantile(ar_stat_lw_null, 0.05)
+  beta_ar_lw = mean(ar_stat_lw < qar_lw)
+  
+  qar_pc = quantile(ar_stat_pc_null, 0.05)
+  beta_ar_pc = mean(ar_pc_stat < qar_pc)
+  
   beta_NEW = mean(NEW_pvalue[, 1] < 0.05)
   
   b = c(round(beta_ar, 2),
+        round(beta_ar_lw, 2),
+        round(beta_ar_pc, 2),
         round(beta_NEW, 2),
         round(beta_hw, 2)
   )
   
-  names(b) = c("AR", "NEW", "HW")
+  names(b) = c("AR", "AR_lw", "AR_PC", "NEW", "HW")
   # b
   # paste0(b, collapse = " & ")
   # 
@@ -276,11 +364,11 @@ for(n in N){
                   n = n,
                   p = p)
   
-  D2 = data.frame(rhos = c(rhos),
-                  rhos_null = c(rhos_null),
-                  n = n,
-                  p = p,
-                  sim = rep(1:M, each = n))
+  # D2 = data.frame(rhos = c(rhos),
+  #                 rhos_null = c(rhos_null),
+  #                 n = n,
+  #                 p = p,
+  #                 sim = rep(1:M, each = n))
   
   
   fpath = "simulations/test_any_distribution/results/mvdemo_hd.txt"
