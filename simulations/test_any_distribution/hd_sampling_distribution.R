@@ -38,13 +38,45 @@ ar_dist = function(x, h = "silverman"){
   
 }
 
+ar_stat_univariate = function(x){
+  
+  n = length(x)
+  
+  z = as.numeric(scale(x))
+  
+  h = 1.06*n^(-1/5)
+  
+  f0 = dnorm(z)
+  
+  D = outer(z, z, "-")
+  
+  fhat = rowMeans(dnorm(D/h))/h
+  
+  rhos = pmin(1, f0/fhat)
+  
+  mean(rhos)
+  
+}
+
+ar_stat_pc = function(x){
+  
+  x = scale(x, center = TRUE, scale = FALSE)
+  
+  pc1 = svd(x, nu = 1, nv = 0)$u[,1]
+  
+  rho = ar_stat_univariate(pc1)
+  
+  rho
+  
+}
+
 set.seed(1)
 
 n = 50
 
 Di = c("anorm","bmvst","cnormmix_01", "dmvlogis")
 
-p = 50 # 50, 100
+p = 100 # 50, 100
 
 prob05 = 0.5
 prob01 = 0.1
@@ -148,7 +180,7 @@ for(alt_dist in Di){
       
     }
     
-    rho_res = ar_dist(x)
+    rho_res = ar_stat_pc(x)
     
     # Null
     
@@ -156,11 +188,14 @@ for(alt_dist in Di){
                       mu = mu,
                       Sigma = I)
     
-    rho_res_null = ar_dist(x)
+    #rho_res_null = ar_dist(x)
+    rho_res_null = ar_stat_pc(x)
     
     return(list(
-      ar_stat = rho_res$rho,
-      ar_stat_null = rho_res_null$rho
+      #ar_stat = rho_res$rho,
+      #ar_stat_null = rho_res_null$rho
+      ar_stat = rho_res,
+      ar_stat_null = rho_res_null
     ))
     
   }, future.seed = TRUE)
@@ -227,7 +262,8 @@ pl = ggplot(df, aes(x = rho, fill = g)) +
   theme(
     strip.text = element_blank(),
     legend.position = "bottom"
-  )
+  ) +
+  xlim(0, 1)
 
 fn = paste0("simulations/figures/gof_hd_sampling_distribution_", p, ".png")
 
